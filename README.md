@@ -1,6 +1,6 @@
 # Forgia · Diario palestra
 
-PWA statica, mobile first e in italiano. Non richiede account, backend o servizi di sincronizzazione.
+PWA mobile first in italiano. Conserva una copia locale e può sincronizzare l'archivio privato tramite API Vercel e Upstash Redis.
 
 ## Avvio in locale
 
@@ -20,8 +20,10 @@ Un server locale HTTP è utile per provare l’app sul computer. Per l’install
 
 ## Dati e privacy
 
-- Schede, esercizi, allenamenti, misurazioni e calendario vengono salvati in IndexedDB nel browser e sul dispositivo da cui usi l’app. Se IndexedDB non è disponibile, l’app prova a usare l’archivio locale del browser.
-- Non c’è sincronizzazione cloud e i dati non vengono inviati a servizi esterni. Browser o dispositivi diversi hanno archivi separati.
+- Schede, esercizi, allenamenti, misurazioni e calendario sono mantenuti in IndexedDB e sincronizzati con Upstash quando l'app è pubblicata su Vercel e configurata.
+- L'API usa `SYNC_PASSWORD` per proteggere l'archivio e le variabili server `UPSTASH_REDIS_REST_URL` e `UPSTASH_REDIS_REST_TOKEN` per collegarsi a Upstash. Non inserire mai le credenziali Upstash nel codice.
+- Ogni dispositivo chiede la password di sincronizzazione una volta per sessione del browser. Se il cloud contiene già dati, questi vengono caricati all'apertura e diventano la copia locale corrente. Se il cloud è vuoto, l'app propone di caricare l'archivio locale.
+- Le modifiche vengono salvate prima localmente e poi inviate al cloud. Se una sincronizzazione fallisce, l'app conserva una nota locale e al successivo avvio chiede se inviare quelle modifiche o riprendere i dati cloud.
 - Usa **Esporta backup JSON** nella barra superiore o nella panoramica per conservare o trasferire lo storico. **Importa scheda o backup** accetta un backup Forgia (con conferma prima della sostituzione) oppure una scheda con `programma` e `sedute`; per il file palestra configurato aggiunge le sedute datate allo storico senza duplicare una scheda già presente.
 - Il service worker memorizza i file dell’app per l’accesso offline. Non salva dati personali nella cache.
 - La PWA non si collega ad Apple Salute o HealthKit.

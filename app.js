@@ -1,4 +1,4 @@
-/* Forgia stores all personal data in a local IndexedDB database. */
+/* Forgia keeps a local copy and syncs it to the private Vercel API when configured. */
 const DB_NAME = 'forgia-diario-v1';
 const DB_STORE = 'workspace';
 const EMPTY = { plans: [], exercises: [], workouts: [], measurements: [], events: [], settings: { unit: 'kg' } };
@@ -6,6 +6,10 @@ let db;
 let data = structuredClone(EMPTY);
 let page = 'dashboard';
 let toastTimer;
+const SYNC_PASSWORD_KEY = 'forgia-sync-password';
+const PENDING_SYNC_KEY = 'forgia-cloud-pending';
+let cloudReady = false;
+let syncing = Promise.resolve();
 
 const navItems = [
   ['dashboard', '⌂', 'Panoramica'], ['plans', '▤', 'Schede'], ['workouts', '＋', 'Allenamenti'],
@@ -43,13 +47,71 @@ function readData() {
   });
 }
 function persist() {
-  if (!db) { localStorage.setItem('forgia-data', JSON.stringify(data)); return Promise.resolve(); }
-  return new Promise((resolve, reject) => {
+  const localSave = !db ? (localStorage.setItem('forgia-data', JSON.stringify(data)), Promise.resolve()) : new Promise((resolve, reject) => {
     const tx = db.transaction(DB_STORE, 'readwrite');
     tx.objectStore(DB_STORE).put(data, 'data');
     tx.oncomplete = resolve;
     tx.onerror = () => reject(tx.error);
   });
+  return localSave.then(async () => {
+    if (!cloudReady) return;
+    const snapshot = structuredClone(data);
+    syncing = syncing.then(() => cloudRequest('PUT', snapshot)).then(() => localStorage.removeItem(PENDING_SYNC_KEY)).catch(error => {
+      localStorage.setItem(PENDING_SYNC_KEY, '1');
+      console.error('Cloud sync failed', error);
+      notify('Salvato su questo dispositivo; sincronizzazione cloud non riuscita.', 'error');
+    });
+    await syncing;
+  });
+}
+async function cloudRequest(method, payload) {
+  const password = sessionStorage.getItem(SYNC_PASSWORD_KEY);
+  const response = await fetch('/api/data', {
+    method,
+    headers: { 'Content-Type': 'application/json', 'x-sync-password': password || '' },
+    ...(payload ? { body: JSON.stringify(payload) } : {})
+  });
+  if (response.status === 401) throw new Error('Password di sincronizzazione errata o mancante.');
+  if (!response.ok) throw new Error(`Cloud API: ${response.status}`);
+  return response.json();
+}
+async function cloudBoot() {
+  if (location.protocol === 'file:' || !location.pathname.startsWith('/')) return;
+  try {
+    let response;
+    try { response = await cloudRequest('GET'); }
+    catch (error) {
+      if (!/Password di sincronizzazione/.test(error.message)) throw error;
+      const password = prompt('Inserisci la password di sincronizzazione impostata su Vercel:');
+      if (!password) return;
+      sessionStorage.setItem(SYNC_PASSWORD_KEY, password);
+      response = await cloudRequest('GET');
+    }
+    if (response.data) {
+      if (localStorage.getItem(PENDING_SYNC_KEY) === '1') {
+        if (confirm('Ci sono modifiche locali non sincronizzate. Vuoi inviarle al cloud? Scegli Annulla per usare i dati già presenti nel cloud.')) {
+          await cloudRequest('PUT', data);
+          localStorage.removeItem(PENDING_SYNC_KEY);
+          cloudReady = true;
+          return;
+        }
+        localStorage.removeItem(PENDING_SYNC_KEY);
+      }
+      data = { ...structuredClone(EMPTY), ...response.data };
+      await new Promise((resolve, reject) => {
+        if (!db) { localStorage.setItem('forgia-data', JSON.stringify(data)); resolve(); return; }
+        const tx = db.transaction(DB_STORE, 'readwrite'); tx.objectStore(DB_STORE).put(data, 'data'); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      cloudReady = true;
+      return;
+    }
+    cloudReady = true;
+    const hasLocal = data.plans.length || data.workouts.length || data.measurements.length || data.events.length;
+    if (hasLocal && confirm('Il cloud è vuoto. Vuoi caricare lì i dati già presenti su questo dispositivo?')) await cloudRequest('PUT', data);
+  } catch (error) {
+    console.error('Cloud connection unavailable', error);
+    notify('Cloud non raggiungibile: continuo con i dati locali.', 'error');
+  }
 }
 function notify(message, type = 'success') {
   const toast = $('#toast'); toast.textContent = message; toast.className = `toast show ${type}`;
@@ -374,6 +436,7 @@ window.addEventListener('hashchange',()=>{const part=location.hash.slice(1).spli
 async function boot() {
   try { db=await openDb();data=await readData(); }
   catch(error) { console.error(error);db=null;try{data=await readData();}catch{}notify('Uso l’archivio locale di emergenza del browser. Esporta copie di sicurezza regolari.','error'); }
+  await cloudBoot();
   const hash=location.hash.slice(1).split('?')[0];if(hash){const [route,id]=hash.split('/');page=id?`${route}:${id}`:route;}
   render();
   navigator.storage?.persist?.().catch(()=>{});
