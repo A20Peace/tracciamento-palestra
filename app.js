@@ -82,6 +82,7 @@ async function cloudBoot() {
     try { response = await cloudRequest('GET'); }
     catch (error) {
       if (!/Password di sincronizzazione/.test(error.message)) throw error;
+      sessionStorage.removeItem(SYNC_PASSWORD_KEY);
       const password = prompt('Inserisci la password di sincronizzazione impostata su Vercel:');
       if (!password) return;
       sessionStorage.setItem(SYNC_PASSWORD_KEY, password);
@@ -110,7 +111,7 @@ async function cloudBoot() {
     if (hasLocal && confirm('Il cloud è vuoto. Vuoi caricare lì i dati già presenti su questo dispositivo?')) await cloudRequest('PUT', data);
   } catch (error) {
     console.error('Cloud connection unavailable', error);
-    notify('Cloud non raggiungibile: continuo con i dati locali.', 'error');
+    notify(`Cloud: ${error.message} Continuo con i dati locali.`, 'error');
   }
 }
 function notify(message, type = 'success') {
